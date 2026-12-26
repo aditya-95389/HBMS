@@ -14,6 +14,8 @@ def create_access_token(user_id, role):
 
 def load_token_user():
     g.user = None
+    if request.method == "OPTIONS":
+        return
     token = None
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):

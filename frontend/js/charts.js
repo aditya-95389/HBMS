@@ -7,7 +7,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function renderDonut(segments, occupancyPct, totalLabel) {
@@ -50,8 +51,10 @@
   }
 
   function renderTrend(chart) {
-    if (!chart) return `<div class="empty-state">No trend data available.</div>`;
-    const grid = chart.grid_lines
+    if (!chart || !Array.isArray(chart.points) || !chart.points.length) {
+      return `<div class="empty-state">No trend data available.</div>`;
+    }
+    const grid = (chart.grid_lines || [])
       .map(
         (g) => `
       <line x1="${chart.pad_x}" y1="${g.y}" x2="${chart.width - chart.pad_x}" y2="${g.y}" stroke="#e2e8f0" stroke-width="1"></line>

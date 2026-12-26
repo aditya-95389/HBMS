@@ -491,7 +491,10 @@ def waitlist():
         data = _json_body()
         patient_id = _int_or_none(data.get("patient_id"))
         new_patient_name = _str(data, "new_patient_name")
-        preferred_ward_id = _int_or_none(data.get("preferred_ward_id"))
+        raw_ward_id = data.get("preferred_ward_id")
+        preferred_ward_id = _int_or_none(raw_ward_id)
+        if raw_ward_id not in (None, "") and preferred_ward_id is None:
+            return jsonify({"error": "Invalid preferred ward ID."}), 400
         required_bed_type = _str(data, "required_bed_type", "standard")
         if required_bed_type not in constants.BED_TYPE_VALUES:
             required_bed_type = "standard"
@@ -776,7 +779,10 @@ def handover():
     db = get_db()
     if request.method == "POST":
         data = _json_body()
-        ward_id = _int_or_none(data.get("ward_id"))
+        raw_ward_id = data.get("ward_id")
+        ward_id = _int_or_none(raw_ward_id)
+        if raw_ward_id not in (None, "") and ward_id is None:
+            return jsonify({"error": "Invalid ward ID."}), 400
         shift = _str(data, "shift", "morning")
         summary = _str(data, "summary")
         if shift not in constants.SHIFT_VALUES:

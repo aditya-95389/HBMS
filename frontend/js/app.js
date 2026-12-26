@@ -408,7 +408,7 @@
 
     // Admit modal
     document.getElementById("open-admit-btn").addEventListener("click", () => {
-      const bedOpts = data.available_beds.map((b) => `<option value="${b.id}">${esc(b.bed_code)} (${esc(b.ward_code)} • ${esc(b.bed_type.toUpperCase())})</option>`).join("");
+      const bedOpts = data.available_beds.map((b) => `<option value="${b.id}">${esc(b.bed_code)} (${esc(b.ward_code)} • ${esc((b.bed_type || "").toUpperCase())})</option>`).join("");
       const patOpts = data.patients.map((p) => `<option value="${p.id}">${esc(p.full_name)} (${esc(p.mrn)}, ${p.age}${esc((p.gender || "O")[0])})</option>`).join("");
       openModal(
         "Admit Patient to Bed",
@@ -517,7 +517,7 @@
           `${b.bed_code} — ${b.ward_name}`,
           `<dl class="detail-kv">
             <dt>Status</dt><dd><span class="badge badge-${esc(b.status)}">${esc(b.status)}</span></dd>
-            <dt>Bed Type</dt><dd>${esc(b.bed_type.toUpperCase())}</dd>
+            <dt>Bed Type</dt><dd>${esc((b.bed_type || "").toUpperCase())}</dd>
             <dt>Notes</dt><dd>${esc(b.notes || "No notes")}</dd>
           </dl>${actions}`,
           (root) => {
@@ -804,7 +804,7 @@
         </div></div>
       <div class="charts-grid">
         <div class="card" style="margin-bottom:0;"><h2 class="card-title" style="margin-bottom:10px;">Bed Status Distribution</h2>${renderDonut(data.donut_segments, data.occupancy_pct)}</div>
-        <div class="card" style="margin-bottom:0;"><div class="card-header" style="margin-bottom:10px;"><h2 class="card-title">7-Day Admissions Trend</h2><span class="card-sub">${data.trend_chart.total_week} admissions</span></div>${renderTrend(data.trend_chart)}</div>
+        <div class="card" style="margin-bottom:0;"><div class="card-header" style="margin-bottom:10px;"><h2 class="card-title">7-Day Admissions Trend</h2><span class="card-sub">${data.trend_chart ? data.trend_chart.total_week : 0} admissions</span></div>${renderTrend(data.trend_chart)}</div>
       </div>
       <div class="card"><h2 class="card-title" style="margin-bottom:12px;">Ward Utilization Breakdown</h2>
         <div class="table-wrap"><table><thead><tr><th>Ward</th><th>Floor</th><th>Total</th><th>Occ</th><th>Avail</th><th>Clean</th><th>Resv</th><th>Maint</th><th style="width:190px;">Occupancy</th></tr></thead><tbody>${wRows}</tbody></table></div></div>
@@ -1036,7 +1036,17 @@
       } else {
         flash(err.message, "danger");
         const stack = document.getElementById("flash-stack");
-        if (stack) renderFlashes(stack);
+        if (stack) {
+          renderFlashes(stack);
+        } else {
+          appEl.innerHTML = shellHtml(
+            "Unable to Load View",
+            "An error occurred while loading the requested page",
+            `<a href="#/dashboard" class="btn btn-secondary">&larr; Back to Bed Grid</a>`,
+            `<div class="empty-state">${esc(err.message)}</div>`
+          );
+          wireShell();
+        }
       }
     }
   }

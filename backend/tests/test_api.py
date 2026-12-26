@@ -178,6 +178,30 @@ class HBMSApiTestCase(unittest.TestCase):
         self.assertIn("'=HYPERLINK", csv_text)
         self.assertIn("'+cmd|", csv_text)
 
+    def test_preflight_charts_and_invalid_ward_ids(self):
+        # OPTIONS preflight should return 204 with CORS headers even with a bad token
+        pre = self.client.options(
+            "/api/dashboard",
+            headers={"Origin": "http://127.0.0.1:3000", "Authorization": "Bearer invalid"},
+        )
+        self.assertEqual(pre.status_code, 204)
+        self.assertEqual(pre.headers.get("Access-Control-Allow-Origin"), "http://127.0.0.1:3000")
+
+        # Non-numeric ward IDs must be rejected with 400, not coerced to NULL
+        hdr = self._auth_headers("admin", self.admin_pw)
+        r = self.client.post("/api/waitlist", headers=hdr, json={"new_patient_name": "Bad Ward WL", "preferred_ward_id": "abc", "reason": "Triage"})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/handover", headers=hdr, json={"ward_id": "abc", "shift": "morning", "summary": "Test"})
+        self.assertEqual(r.status_code, 400)
+
+        # Charts helpers handle None values and days <= 0 cleanly
+        from hbms.charts import build_donut_segments, build_trend_chart
+        segs, _ = build_donut_segments({"occupied": None, "available": 2})
+        self.assertEqual(len(segs), 1)
+        self.assertEqual(segs[0]["key"], "available")
+        trend = build_trend_chart([], days=0)
+        self.assertEqual(len(trend["points"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

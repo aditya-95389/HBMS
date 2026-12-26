@@ -14,11 +14,11 @@ STATUS_COLORS = {
 def build_donut_segments(counts, radius=62):
     """Return list of SVG circle segment dicts for stroke-dasharray donut rendering."""
     circumference = 2 * 3.141592653589793 * radius
-    total = sum(counts.get(k, 0) for k in STATUS_COLORS) or 1
+    total = sum((counts.get(k) or 0) for k in STATUS_COLORS) or 1
     segments = []
     offset = 0.0
     for key in ("occupied", "available", "cleaning", "reserved", "maintenance"):
-        value = counts.get(key, 0)
+        value = counts.get(key) or 0
         if value <= 0:
             continue
         length = (value / total) * circumference
@@ -40,6 +40,7 @@ def build_donut_segments(counts, radius=62):
 
 def build_trend_chart(daily_rows, days=7, width=520, height=180, pad_x=36, pad_y=24):
     """Build 7-day SVG polyline, area path, and labeled points from DB admission counts."""
+    days = max(1, int(days))
     counts_by_day = {r["day"]: r["count"] for r in daily_rows}
     today = datetime.now().date()
     series = []
