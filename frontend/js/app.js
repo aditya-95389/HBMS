@@ -104,9 +104,11 @@
       ["waitlist", "Triage Waitlist"],
       ["reports", "Reports & CSV"],
       ["handover", "Shift Handover"],
-      ["audit", "Audit Log"],
     ];
-    if (u.role === "admin") navItems.push(["admin", "Admin Setup"]);
+    if (u.role === "admin") {
+      navItems.push(["audit", "Audit Log"]);
+      navItems.push(["admin", "Admin Setup"]);
+    }
 
     const navHtml = navItems
       .map(
@@ -800,7 +802,7 @@
           <a href="${API.csvUrl("occupancy")}" class="btn btn-primary btn-sm">Ward Occupancy CSV</a>
           <a href="${API.csvUrl("admissions")}" class="btn btn-secondary btn-sm">Admissions CSV</a>
           <a href="${API.csvUrl("waitlist")}" class="btn btn-secondary btn-sm">Waitlist CSV</a>
-          <a href="${API.csvUrl("audit")}" class="btn btn-secondary btn-sm">Audit Log CSV</a>
+          ${state.user.role === "admin" ? `<a href="${API.csvUrl("audit")}" class="btn btn-secondary btn-sm">Audit Log CSV</a>` : ""}
         </div></div>
       <div class="charts-grid">
         <div class="card" style="margin-bottom:0;"><h2 class="card-title" style="margin-bottom:10px;">Bed Status Distribution</h2>${renderDonut(data.donut_segments, data.occupancy_pct)}</div>
@@ -1020,7 +1022,13 @@
       } else if (state.route === "handover") {
         await viewHandover();
       } else if (state.route === "audit") {
-        await viewAudit();
+        if (state.user.role !== "admin") {
+          flash("Only administrators can view the audit log.", "danger");
+          state.route = "dashboard";
+          await viewDashboard();
+        } else {
+          await viewAudit();
+        }
       } else if (state.route === "admin") {
         await viewAdmin();
       } else {

@@ -727,6 +727,8 @@ def export_csv(dataset):
             writer.writerow([_csv_safe(v) for v in r])
         filename = "hbms_waitlist.csv"
     elif dataset == "audit":
+        if g.user["role"] != "admin":
+            return jsonify({"error": "You do not have permission to perform this action."}), 403
         writer.writerow(["ID", "Timestamp", "User", "Action", "Entity Type", "Entity ID", "Details"])
         for r in db.execute(
             """SELECT al.id, al.created_at, COALESCE(u.username, 'system'), al.action,
@@ -750,7 +752,7 @@ def export_csv(dataset):
 # Audit & Handover
 # ---------------------------------------------------------------------------
 @bp.route("/audit", methods=["GET"])
-@auth_required
+@roles_required("admin")
 def audit_log():
     db = get_db()
     action_filter = request.args.get("action", "all").strip()

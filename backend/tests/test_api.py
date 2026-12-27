@@ -45,10 +45,22 @@ class HBMSApiTestCase(unittest.TestCase):
 
     def test_auth_required_and_rbac(self):
         self.assertEqual(self.client.get("/api/dashboard").status_code, 401)
+        self.assertEqual(self.client.get("/api/audit").status_code, 401)
+        self.assertEqual(self.client.get("/api/reports/export/audit.csv").status_code, 401)
+
         recep_hdr = self._auth_headers("reception", self.recep_pw)
-        self.assertEqual(self.client.get("/api/admin", headers=recep_hdr).status_code, 403)
+        nurse_hdr = self._auth_headers("nurse", self.nurse_pw)
         admin_hdr = self._auth_headers("admin", self.admin_pw)
+
+        self.assertEqual(self.client.get("/api/admin", headers=recep_hdr).status_code, 403)
+        self.assertEqual(self.client.get("/api/audit", headers=recep_hdr).status_code, 403)
+        self.assertEqual(self.client.get("/api/audit", headers=nurse_hdr).status_code, 403)
+        self.assertEqual(self.client.get("/api/reports/export/audit.csv", headers=recep_hdr).status_code, 403)
+        self.assertEqual(self.client.get("/api/reports/export/audit.csv", headers=nurse_hdr).status_code, 403)
+
         self.assertEqual(self.client.get("/api/admin", headers=admin_hdr).status_code, 200)
+        self.assertEqual(self.client.get("/api/audit", headers=admin_hdr).status_code, 200)
+        self.assertEqual(self.client.get("/api/reports/export/audit.csv", headers=admin_hdr).status_code, 200)
 
     def test_dashboard_charts_and_reports(self):
         hdr = self._auth_headers("admin", self.admin_pw)
