@@ -214,6 +214,208 @@ class HBMSApiTestCase(unittest.TestCase):
         trend = build_trend_chart([], days=0)
         self.assertEqual(len(trend["points"]), 1)
 
+    def test_doctor_role_and_legacy_db_migration(self):
+        import sqlite3
+        from werkzeug.security import generate_password_hash
+
+        # Verify doctor accounts seeded by create_app with HBMS_SEED_DEMO=True
+        admin_hdr = self._auth_headers("admin", self.admin_pw)
+        docs = self.client.get("/api/doctors", headers=admin_hdr)
+        self.assertEqual(docs.status_code, 200)
+        doc_names = {d["username"] for d in docs.get_json()["doctors"]}
+        self.assertTrue({"dr.patel", "dr.kulkarni", "dr.reddy", "dr.desai"}.issubset(doc_names))
+
+        # Verify dashboard and waitlist include doctors list
+        self.assertGreaterEqual(len(self.client.get("/api/dashboard", headers=admin_hdr).get_json()["doctors"]), 4)
+        self.assertGreaterEqual(len(self.client.get("/api/waitlist", headers=admin_hdr).get_json()["doctors"]), 4)
+
+        # Create a doctor with a known random password to test RBAC + clinical lifecycle
+        doc_pw = secrets.token_urlsafe(10)
+        cr = self.client.post("/api/admin/users", headers=admin_hdr, json={
+            "username": "dr.test",
+            "full_name": "Dr. Test",
+            "password": doc_pw,
+            "role": "doctor",
+        })
+        self.assertEqual(cr.status_code, 201)
+        doc_hdr = self._auth_headers("dr.test", doc_pw)
+
+        # Doctor gets 403 on admin, audit, and audit.csv
+        self.assertEqual(self.client.get("/api/admin", headers=doc_hdr).status_code, 403)
+        self.assertEqual(self.client.get("/api/audit", headers=doc_hdr).status_code, 403)
+        self.assertEqual(self.client.get("/api/reports/export/audit.csv", headers=doc_hdr).status_code, 403)
+
+        # Doctor can admit, transfer, discharge, and update bed status
+        beds = self.client.get("/api/beds?status=available", headers=doc_hdr).get_json()["beds"]
+        b1, b2 = beds[0]["id"], beds[1]["id"]
+        adm = self.client.post("/api/admissions", headers=doc_hdr, json={
+            "bed_id": b1,
+            "new_patient_name": "Doc Lifecycle Patient",
+            "new_patient_age": 45,
+            "diagnosis": "Cardiac eval",
+            "attending_doctor": "Dr. Test",
+        })
+        self.assertEqual(adm.status_code, 201)
+        adm_id = adm.get_json()["id"]
+        self.assertEqual(self.client.post(f"/api/admissions/{adm_id}/transfer", headers=doc_hdr, json={"target_bed_id": b2}).status_code, 200)
+        b2_row = [b for b in self.client.get("/api/beds?status=occupied", headers=doc_hdr).get_json()["beds"] if b["id"] == b2][0]
+        new_adm_id = b2_row["admission_id"]
+        self.assertEqual(self.client.post(f"/api/admissions/{new_adm_id}/discharge", headers=doc_hdr, json={"discharge_notes": "Stable"}).status_code, 200)
+        self.assertEqual(self.client.patch(f"/api/beds/{b2}/status", headers=doc_hdr, json={"status": "available"}).status_code, 200)
+
+        # Legacy DB migration test: old users table missing 'doctor' in CHECK constraint
+        fd, legacy_path = tempfile.mkstemp(suffix=".db")
+        try:
+            conn = sqlite3.connect(legacy_path)
+            legacy_pw = secrets.token_urlsafe(10)
+            conn.execute(
+                """CREATE TABLE users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT UNIQUE NOT NULL,
+                    full_name TEXT NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK(role IN ('admin', 'nurse', 'receptionist')),
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+                )"""
+            )
+            conn.execute(
+                "INSERT INTO users (id, username, full_name, password_hash, role) VALUES (7, 'legacy_admin', 'Legacy Admin', ?, 'admin')",
+                (generate_password_hash(legacy_pw),),
+            )
+            conn.commit()
+            conn.close()
+
+            migrated_app = create_app({
+                "TESTING": True,
+                "DATABASE_PATH": legacy_path,
+                "SECRET_KEY": secrets.token_hex(16),
+                "AUTO_SEED_DEMO": False,
+            })
+            mc = migrated_app.test_client()
+            # Existing admin preserved with original id and password
+            login_res = mc.post("/api/auth/login", json={"username": "legacy_admin", "password": legacy_pw})
+            self.assertEqual(login_res.status_code, 200)
+            self.assertEqual(login_res.get_json()["user"]["id"], 7)
+
+            # load_sample_doctors() succeeds on migrated schema without losing legacy_admin
+            from hbms.sample_data import load_sample_doctors
+            with migrated_app.app_context():
+                created = load_sample_doctors()
+                self.assertEqual(set(created.keys()), {"dr.patel", "dr.kulkarni", "dr.reddy", "dr.desai"})
+                # Idempotent on second call
+                self.assertEqual(load_sample_doctors(), {})
+        finally:
+            os.close(fd)
+            if os.path.exists(legacy_path):
+                os.remove(legacy_path)
+
+    def test_migration_rolls_back_and_retries_cleanly(self):
+        import sqlite3
+        from hbms.db import _migrate_users_table_for_doctor_role
+
+        fd, path = tempfile.mkstemp(suffix=".db")
+        try:
+            conn = sqlite3.connect(path)
+            conn.row_factory = sqlite3.Row
+            conn.execute(
+                """CREATE TABLE users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT UNIQUE NOT NULL,
+                    full_name TEXT NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK(role IN ('admin', 'nurse', 'receptionist')),
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+                )"""
+            )
+            conn.execute(
+                "INSERT INTO users (id, username, full_name, password_hash, role) VALUES (1, 'keepme', 'Keep Me', 'hash', 'admin')"
+            )
+            conn.commit()
+
+            # Use a wrapper that injects a failure on INSERT into users_new
+            class FailingInsertConn:
+                def __init__(self, inner):
+                    self._inner = inner
+
+                def execute(self, sql, params=()):
+                    if "INSERT INTO users_new" in sql:
+                        raise sqlite3.OperationalError("simulated copy failure")
+                    return self._inner.execute(sql, params)
+
+                def commit(self):
+                    return self._inner.commit()
+
+                def rollback(self):
+                    return self._inner.rollback()
+
+            with self.assertRaises(sqlite3.OperationalError):
+                _migrate_users_table_for_doctor_role(FailingInsertConn(conn))
+
+            # Explicit transaction rollback must have removed users_new and kept original users intact
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            self.assertNotIn("users_new", tables)
+            self.assertIn("users", tables)
+            self.assertEqual(conn.execute("SELECT username FROM users WHERE id = 1").fetchone()[0], "keepme")
+
+            # Retry succeeds cleanly
+            _migrate_users_table_for_doctor_role(conn)
+            sql_after = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").fetchone()[0]
+            self.assertIn("'doctor'", sql_after)
+            self.assertEqual(conn.execute("SELECT username FROM users WHERE id = 1").fetchone()[0], "keepme")
+            conn.close()
+        finally:
+            os.close(fd)
+            if os.path.exists(path):
+                os.remove(path)
+
+    def test_password_change_and_admin_reset(self):
+        nurse_hdr = self._auth_headers("nurse", self.nurse_pw)
+        admin_hdr = self._auth_headers("admin", self.admin_pw)
+
+        # Wrong current password rejected
+        bad = self.client.post("/api/auth/change-password", headers=nurse_hdr, json={
+            "current_password": "wrong-current-password",
+            "new_password": "NewValidPassword1",
+        })
+        self.assertEqual(bad.status_code, 401)
+
+        # Short new password rejected
+        short = self.client.post("/api/auth/change-password", headers=nurse_hdr, json={
+            "current_password": self.nurse_pw,
+            "new_password": "short",
+        })
+        self.assertEqual(short.status_code, 400)
+
+        # Valid self-service change
+        new_nurse_pw = secrets.token_urlsafe(12)
+        ok = self.client.post("/api/auth/change-password", headers=nurse_hdr, json={
+            "current_password": self.nurse_pw,
+            "new_password": new_nurse_pw,
+        })
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(self.client.post("/api/auth/login", json={"username": "nurse", "password": self.nurse_pw}).status_code, 401)
+        self.assertEqual(self.client.post("/api/auth/login", json={"username": "nurse", "password": new_nurse_pw}).status_code, 200)
+
+        # Non-admin cannot reset another user's password
+        users = self.client.get("/api/admin", headers=admin_hdr).get_json()["users"]
+        nurse_id = [u["id"] for u in users if u["username"] == "nurse"][0]
+        self.assertEqual(
+            self.client.post(f"/api/admin/users/{nurse_id}/reset-password", headers=nurse_hdr, json={"new_password": secrets.token_urlsafe(12)}).status_code,
+            403,
+        )
+
+        # Admin resets nurse password
+        admin_set_pw = secrets.token_urlsafe(12)
+        reset_res = self.client.post(
+            f"/api/admin/users/{nurse_id}/reset-password",
+            headers=admin_hdr,
+            json={"new_password": admin_set_pw},
+        )
+        self.assertEqual(reset_res.status_code, 200)
+        self.assertEqual(self.client.post("/api/auth/login", json={"username": "nurse", "password": admin_set_pw}).status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT UNIQUE NOT NULL,
     full_name TEXT NOT NULL,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK(role IN ('admin', 'nurse', 'receptionist')),
+    role TEXT NOT NULL CHECK(role IN ('admin', 'doctor', 'nurse', 'receptionist')),
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
@@ -108,6 +108,42 @@ CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_logs(created_at DESC);
 """
 
 
+def _migrate_users_table_for_doctor_role(conn):
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
+    ).fetchone()
+    if not row or not row["sql"]:
+        return
+    if "'doctor'" in row["sql"]:
+        return
+    conn.execute("PRAGMA foreign_keys = OFF;")
+    try:
+        conn.execute("BEGIN")
+        conn.execute(
+            """CREATE TABLE users_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE NOT NULL,
+                full_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('admin', 'doctor', 'nurse', 'receptionist')),
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+            )"""
+        )
+        conn.execute(
+            """INSERT INTO users_new (id, username, full_name, password_hash, role, is_active, created_at)
+               SELECT id, username, full_name, password_hash, role, is_active, created_at FROM users"""
+        )
+        conn.execute("DROP TABLE users")
+        conn.execute("ALTER TABLE users_new RENAME TO users")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON;")
+
+
 def get_db():
     if "db" not in g:
         conn = sqlite3.connect(current_app.config["DATABASE_PATH"])
@@ -122,6 +158,8 @@ def get_db():
         if not has_schema:
             conn.executescript(SCHEMA_SQL)
             conn.commit()
+        else:
+            _migrate_users_table_for_doctor_role(conn)
         g.db = conn
     return g.db
 
@@ -135,6 +173,7 @@ def close_db(e=None):
 def init_db():
     db = get_db()
     db.executescript(SCHEMA_SQL)
+    _migrate_users_table_for_doctor_role(db)
     db.commit()
 
 

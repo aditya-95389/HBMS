@@ -54,6 +54,15 @@ def _has_users():
     return get_db().execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"] > 0
 
 
+def _fetch_doctors(db):
+    return [
+        dict(r)
+        for r in db.execute(
+            "SELECT id, username, full_name FROM users WHERE role = 'doctor' AND is_active = 1 ORDER BY full_name"
+        ).fetchall()
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Public metadata & bootstrap
 # ---------------------------------------------------------------------------
@@ -148,6 +157,33 @@ def logout():
     return jsonify({"message": "Signed out."})
 
 
+@bp.route("/auth/change-password", methods=["POST"])
+@auth_required
+def change_password():
+    data = _json_body()
+    current_password = _raw_str(data, "current_password")
+    new_password = _raw_str(data, "new_password")
+    if len(new_password) < 8:
+        return jsonify({"error": "New password must be at least 8 characters long."}), 400
+    db = get_db()
+    user = db.execute("SELECT * FROM users WHERE id = ?", (g.user["id"],)).fetchone()
+    if not user or not check_password_hash(user["password_hash"], current_password):
+        return jsonify({"error": "Current password is incorrect."}), 401
+    db.execute(
+        "UPDATE users SET password_hash = ? WHERE id = ?",
+        (generate_password_hash(new_password), g.user["id"]),
+    )
+    log_action("password_change", "user", g.user["id"], f"User '{g.user['username']}' changed their password.")
+    db.commit()
+    return jsonify({"message": "Your password has been updated."})
+
+
+@bp.route("/doctors", methods=["GET"])
+@auth_required
+def list_doctors():
+    return jsonify({"doctors": _fetch_doctors(get_db())})
+
+
 # ---------------------------------------------------------------------------
 # Dashboard & Beds
 # ---------------------------------------------------------------------------
@@ -224,6 +260,7 @@ def dashboard():
         "beds": beds,
         "available_beds": [b for b in beds if b["status"] in ("available", "reserved")],
         "patients": patients,
+        "doctors": _fetch_doctors(db),
         "counts": counts,
         "occupancy_pct": occupancy_pct,
         "waitlist_count": waitlist_count,
@@ -246,7 +283,7 @@ def list_beds():
 
 
 @bp.route("/beds/<int:bed_id>/status", methods=["PATCH", "POST"])
-@roles_required("admin", "nurse")
+@roles_required("admin", "doctor", "nurse")
 def update_bed_status(bed_id):
     data = _json_body()
     new_status = _str(data, "status")
@@ -359,7 +396,7 @@ def patient_detail(patient_id):
 
 
 @bp.route("/admissions", methods=["POST"])
-@roles_required("admin", "nurse", "receptionist")
+@roles_required("admin", "doctor", "nurse", "receptionist")
 def new_admission():
     db = get_db()
     data = _json_body()
@@ -416,7 +453,7 @@ def new_admission():
 
 
 @bp.route("/admissions/<int:admission_id>/transfer", methods=["POST"])
-@roles_required("admin", "nurse")
+@roles_required("admin", "doctor", "nurse")
 def transfer_admission(admission_id):
     db = get_db()
     data = _json_body()
@@ -455,7 +492,7 @@ def transfer_admission(admission_id):
 
 
 @bp.route("/admissions/<int:admission_id>/discharge", methods=["POST"])
-@roles_required("admin", "nurse")
+@roles_required("admin", "doctor", "nurse")
 def discharge_admission(admission_id):
     db = get_db()
     notes = _str(_json_body(), "discharge_notes")
@@ -564,12 +601,13 @@ def waitlist():
         "resolved": [dict(r) for r in resolved],
         "wards": [dict(r) for r in wards],
         "patients": [dict(r) for r in patients_list],
+        "doctors": _fetch_doctors(db),
         "available_beds": [dict(r) for r in available_beds],
     })
 
 
 @bp.route("/waitlist/<int:item_id>/assign", methods=["POST"])
-@roles_required("admin", "nurse", "receptionist")
+@roles_required("admin", "doctor", "nurse", "receptionist")
 def waitlist_assign(item_id):
     db = get_db()
     data = _json_body()
@@ -605,7 +643,7 @@ def waitlist_assign(item_id):
 
 
 @bp.route("/waitlist/<int:item_id>/cancel", methods=["POST"])
-@roles_required("admin", "nurse", "receptionist")
+@roles_required("admin", "doctor", "nurse", "receptionist")
 def waitlist_cancel(item_id):
     db = get_db()
     item = db.execute(
@@ -920,6 +958,26 @@ def admin_toggle_user(user_id):
     log_action("user_toggle", "user", user_id, f"{'Activated' if new_state else 'Deactivated'} user '{user['username']}'.")
     db.commit()
     return jsonify({"message": f"User '{user['username']}' {'activated' if new_state else 'deactivated'}."})
+
+
+@bp.route("/admin/users/<int:user_id>/reset-password", methods=["POST"])
+@roles_required("admin")
+def admin_reset_password(user_id):
+    data = _json_body()
+    new_password = _raw_str(data, "new_password")
+    if len(new_password) < 8:
+        return jsonify({"error": "New password must be at least 8 characters long."}), 400
+    db = get_db()
+    user = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not user:
+        return jsonify({"error": "User not found."}), 404
+    db.execute(
+        "UPDATE users SET password_hash = ? WHERE id = ?",
+        (generate_password_hash(new_password), user_id),
+    )
+    log_action("password_reset", "user", user_id, f"Admin '{g.user['username']}' reset password for '{user['username']}'.")
+    db.commit()
+    return jsonify({"message": f"Password reset for '{user['username']}'."})
 
 
 @bp.route("/admin/load-sample-data", methods=["POST"])

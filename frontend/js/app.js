@@ -133,7 +133,10 @@
               <div class="user-name">${esc(u.full_name)}</div>
               <span class="user-role">${esc(u.role)}</span>
             </div>
-            <button type="button" id="logout-btn" class="btn btn-ghost btn-sm btn-block">Sign Out</button>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <button type="button" id="change-pw-btn" class="btn btn-ghost btn-sm btn-block">Change Password</button>
+              <button type="button" id="logout-btn" class="btn btn-ghost btn-sm btn-block">Sign Out</button>
+            </div>
           </div>
         </aside>
         <div class="main-area">
@@ -155,6 +158,48 @@
   function wireShell() {
     const stack = document.getElementById("flash-stack");
     if (stack) renderFlashes(stack);
+    const pwBtn = document.getElementById("change-pw-btn");
+    if (pwBtn) {
+      pwBtn.addEventListener("click", () => {
+        openModal(
+          "Change Password",
+          `<form id="change-pw-form" style="display:flex; flex-direction:column; gap:12px;">
+            <div class="form-group"><label>Current Password</label><input type="password" name="current_password" required autocomplete="current-password"></div>
+            <div class="form-group"><label>New Password (min 8 characters)</label><input type="password" name="new_password" minlength="8" required autocomplete="new-password"></div>
+            <div class="form-group"><label>Confirm New Password</label><input type="password" name="confirm_password" minlength="8" required autocomplete="new-password"></div>
+            <div style="display:flex; justify-content:flex-end; gap:8px;">
+              <button type="button" class="btn btn-secondary" id="cpw-cancel">Cancel</button>
+              <button type="submit" class="btn btn-primary">Update Password</button>
+            </div>
+          </form>`,
+          (root) => {
+            root.querySelector("#cpw-cancel").addEventListener("click", closeModal);
+            root.querySelector("#change-pw-form").addEventListener("submit", async (e) => {
+              e.preventDefault();
+              const fd = new FormData(e.target);
+              if (fd.get("new_password") !== fd.get("confirm_password")) {
+                return showModalError("New passwords do not match.");
+              }
+              const submitBtn = e.target.querySelector('button[type="submit"]');
+              await withButtonLock(submitBtn, async () => {
+                try {
+                  const res = await API.post("/auth/change-password", {
+                    current_password: fd.get("current_password"),
+                    new_password: fd.get("new_password"),
+                  });
+                  closeModal();
+                  flash(res.message, "success");
+                  const s = document.getElementById("flash-stack");
+                  if (s) renderFlashes(s);
+                } catch (err) {
+                  showModalError(err.message);
+                }
+              });
+            });
+          }
+        );
+      });
+    }
     const outBtn = document.getElementById("logout-btn");
     if (outBtn) {
       outBtn.addEventListener("click", async () => {
@@ -408,6 +453,8 @@
       document.getElementById(id).addEventListener(id === "bed-search" ? "input" : "change", applyFilters)
     );
 
+    const doctorOpts = (data.doctors || []).map((d) => `<option value="${esc(d.full_name)}"></option>`).join("");
+
     // Admit modal
     document.getElementById("open-admit-btn").addEventListener("click", () => {
       const bedOpts = data.available_beds.map((b) => `<option value="${b.id}">${esc(b.bed_code)} (${esc(b.ward_code)} • ${esc((b.bed_type || "").toUpperCase())})</option>`).join("");
@@ -427,9 +474,10 @@
           </div>
           <div class="form-grid" style="margin-top:12px;">
             <div class="form-group full"><label>Diagnosis</label><input type="text" name="diagnosis" required></div>
-            <div class="form-group"><label>Attending Doctor</label><input type="text" name="attending_doctor" required></div>
+            <div class="form-group"><label>Attending Doctor</label><input type="text" name="attending_doctor" list="doctor-suggestions" required></div>
             <div class="form-group"><label>Priority</label><select name="priority">${optList(state.meta.constants.priorities)}</select></div>
           </div>
+          <datalist id="doctor-suggestions">${doctorOpts}</datalist>
           <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
             <button type="button" class="btn btn-secondary" id="m-cancel">Cancel</button>
             <button type="submit" class="btn btn-primary">Confirm Admission</button>
@@ -474,7 +522,7 @@
     document.querySelectorAll(".bed-card").forEach((card) =>
       card.addEventListener("click", () => {
         const b = bedById[card.dataset.bedId];
-        const canClinical = ["admin", "nurse"].includes(state.user.role);
+        const canClinical = ["admin", "doctor", "nurse"].includes(state.user.role);
         let actions = "";
         if (b.status === "occupied") {
           actions += `<hr class="divider"><h4 style="margin:0 0 8px;">Current Inpatient</h4>
@@ -738,6 +786,7 @@
       );
     });
 
+    const wlDoctorOpts = (data.doctors || []).map((d) => `<option value="${esc(d.full_name)}"></option>`).join("");
     document.querySelectorAll("[data-assign]").forEach((btn) =>
       btn.addEventListener("click", () => {
         const bOpts = data.available_beds.map((b) => `<option value="${b.id}">${esc(b.bed_code)} (${esc(b.ward_code)})</option>`).join("");
@@ -745,7 +794,8 @@
           `Assign Bed — ${btn.dataset.name}`,
           `<form id="wl-assign-form" style="display:flex; flex-direction:column; gap:12px;">
             <div class="form-group"><label>Select Bed</label><select name="bed_id" required><option value="">-- Choose --</option>${bOpts}</select></div>
-            <div class="form-group"><label>Attending Doctor</label><input type="text" name="attending_doctor" required></div>
+            <div class="form-group"><label>Attending Doctor</label><input type="text" name="attending_doctor" list="doctor-suggestions" required></div>
+            <datalist id="doctor-suggestions">${wlDoctorOpts}</datalist>
             <button type="submit" class="btn btn-primary">Confirm Assignment</button>
           </form>`,
           (root) =>
@@ -907,7 +957,7 @@
     const wRows = data.wards.map((w) => `<tr><td><span class="ward-code">${esc(w.code)}</span></td><td><strong>${esc(w.name)}</strong></td><td>${esc(w.floor)}</td><td>${w.daily_rate}</td><td>${w.bed_count}</td></tr>`).join("");
     const uRows = data.users
       .map(
-        (u) => `<tr><td><code>${esc(u.username)}</code></td><td><strong>${esc(u.full_name)}</strong></td><td><span class="badge badge-reserved">${esc(u.role)}</span></td><td>${u.is_active ? `<span class="badge badge-available">Active</span>` : `<span class="badge badge-occupied">Inactive</span>`}</td><td>${u.id !== state.user.id ? `<button type="button" class="btn btn-secondary btn-sm" data-toggle-user="${u.id}">${u.is_active ? "Deactivate" : "Activate"}</button>` : `<span class="card-sub">Current user</span>`}</td></tr>`
+        (u) => `<tr><td><code>${esc(u.username)}</code></td><td><strong>${esc(u.full_name)}</strong></td><td><span class="badge badge-reserved">${esc(u.role)}</span></td><td>${u.is_active ? `<span class="badge badge-available">Active</span>` : `<span class="badge badge-occupied">Inactive</span>`}</td><td style="white-space:nowrap;"><button type="button" class="btn btn-secondary btn-sm" data-reset-pw="${u.id}" data-reset-name="${esc(u.username)}">Reset Password</button> ${u.id !== state.user.id ? `<button type="button" class="btn btn-secondary btn-sm" data-toggle-user="${u.id}">${u.is_active ? "Deactivate" : "Activate"}</button>` : `<span class="card-sub">Current user</span>`}</td></tr>`
       )
       .join("");
 
@@ -963,6 +1013,44 @@
         try { const res = await API.post("/admin/beds", obj); flash(res.message); viewAdmin(); } catch (err) { showFlashError(err.message); }
       });
     });
+    document.querySelectorAll("[data-reset-pw]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        openModal(
+          `Reset Password — ${btn.dataset.resetName}`,
+          `<form id="admin-reset-pw-form" style="display:flex; flex-direction:column; gap:12px;">
+            <div class="form-group"><label>New Password (min 8 characters)</label><input type="password" name="new_password" minlength="8" required autocomplete="new-password"></div>
+            <div class="form-group"><label>Confirm New Password</label><input type="password" name="confirm_password" minlength="8" required autocomplete="new-password"></div>
+            <div style="display:flex; justify-content:flex-end; gap:8px;">
+              <button type="button" class="btn btn-secondary" id="rpw-cancel">Cancel</button>
+              <button type="submit" class="btn btn-primary">Reset Password</button>
+            </div>
+          </form>`,
+          (root) => {
+            root.querySelector("#rpw-cancel").addEventListener("click", closeModal);
+            root.querySelector("#admin-reset-pw-form").addEventListener("submit", async (e) => {
+              e.preventDefault();
+              const fd = new FormData(e.target);
+              if (fd.get("new_password") !== fd.get("confirm_password")) {
+                return showModalError("Passwords do not match.");
+              }
+              const submitBtn = e.target.querySelector('button[type="submit"]');
+              await withButtonLock(submitBtn, async () => {
+                try {
+                  const res = await API.post(`/admin/users/${btn.dataset.resetPw}/reset-password`, {
+                    new_password: fd.get("new_password"),
+                  });
+                  closeModal();
+                  flash(res.message, "success");
+                  viewAdmin();
+                } catch (err) {
+                  showModalError(err.message);
+                }
+              });
+            });
+          }
+        );
+      })
+    );
     document.querySelectorAll("[data-toggle-user]").forEach((btn) =>
       btn.addEventListener("click", () =>
         withButtonLock(btn, async () => {

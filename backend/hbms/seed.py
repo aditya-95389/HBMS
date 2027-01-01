@@ -31,6 +31,14 @@ def seed_db():
     admin_pw, admin_gen = _demo_password("HBMS_DEMO_ADMIN_PASSWORD")
     nurse_pw, nurse_gen = _demo_password("HBMS_DEMO_NURSE_PASSWORD")
     recep_pw, recep_gen = _demo_password("HBMS_DEMO_RECEPTION_PASSWORD")
+    doc_env_pw = os.environ.get("HBMS_DEMO_DOCTOR_PASSWORD", "").strip()
+
+    doctor_specs = [
+        ("dr.patel", "Dr. Maya Patel"),
+        ("dr.kulkarni", "Dr. S. Kulkarni"),
+        ("dr.reddy", "Dr. K. Reddy"),
+        ("dr.desai", "Dr. N. Desai"),
+    ]
 
     generated = {}
     if admin_gen:
@@ -46,6 +54,13 @@ def seed_db():
         ("nurse", "Anita Sharma, RN", generate_password_hash(nurse_pw), "nurse"),
         ("reception", "Rohan Kulkarni", generate_password_hash(recep_pw), "receptionist"),
     ]
+    for uname, fname in doctor_specs:
+        if doc_env_pw:
+            pw = doc_env_pw
+        else:
+            pw = secrets.token_urlsafe(12)
+            generated[uname] = pw
+        users.append((uname, fname, generate_password_hash(pw), "doctor"))
     db.executemany(
         "INSERT INTO users (username, full_name, password_hash, role) VALUES (?, ?, ?, ?)",
         users,

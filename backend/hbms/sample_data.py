@@ -3,8 +3,51 @@
 Never creates or modifies user accounts or passwords.
 """
 
+import os
+import secrets
 from datetime import datetime, timedelta
+from werkzeug.security import generate_password_hash
 from .db import get_db
+
+
+SAMPLE_DOCTORS = (
+    ("dr.patel", "Dr. Maya Patel"),
+    ("dr.kulkarni", "Dr. S. Kulkarni"),
+    ("dr.reddy", "Dr. K. Reddy"),
+    ("dr.desai", "Dr. N. Desai"),
+)
+
+
+def load_sample_doctors():
+    """Insert sample doctor accounts if no doctor accounts currently exist.
+
+    Preserves all existing users. Uses HBMS_DEMO_DOCTOR_PASSWORD from env if set,
+    otherwise generates cryptographically random one-time passwords and returns
+    a dict {username: password} of newly created accounts.
+    """
+    db = get_db()
+    if db.execute("SELECT COUNT(*) AS c FROM users WHERE role = 'doctor'").fetchone()["c"] > 0:
+        return {}
+
+    env_pw = os.environ.get("HBMS_DEMO_DOCTOR_PASSWORD", "").strip()
+    created = {}
+    for username, full_name in SAMPLE_DOCTORS:
+        if db.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
+            continue
+        pw = env_pw if env_pw else secrets.token_urlsafe(12)
+        db.execute(
+            "INSERT INTO users (username, full_name, password_hash, role) VALUES (?, ?, ?, 'doctor')",
+            (username, full_name, generate_password_hash(pw)),
+        )
+        created[username] = pw
+
+    if created:
+        db.execute(
+            "INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details) VALUES (?, ?, ?, ?, ?)",
+            (None, "sample_doctors_load", "user", None, f"Loaded {len(created)} sample doctor accounts: {', '.join(created.keys())}."),
+        )
+        db.commit()
+    return created
 
 
 def _ts(hours_ago=0):

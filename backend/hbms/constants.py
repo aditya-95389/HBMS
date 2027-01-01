@@ -1,6 +1,6 @@
 """Centralized domain constants shared by routes, validation, and Jinja2 templates."""
 
-ROLES = ("admin", "nurse", "receptionist")
+ROLES = ("admin", "doctor", "nurse", "receptionist")
 
 BED_TYPES = (
     ("standard", "Standard"),
