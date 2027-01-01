@@ -43,6 +43,10 @@ class HBMSApiTestCase(unittest.TestCase):
         self.assertEqual(r.headers.get("Access-Control-Allow-Origin"), "http://127.0.0.1:3000")
         self.assertFalse(r.get_json()["needs_setup"])
 
+        r_local = self.client.get("/api/meta", headers={"Origin": "http://localhost:3000"})
+        self.assertEqual(r_local.status_code, 200)
+        self.assertEqual(r_local.headers.get("Access-Control-Allow-Origin"), "http://localhost:3000")
+
     def test_auth_required_and_rbac(self):
         self.assertEqual(self.client.get("/api/dashboard").status_code, 401)
         self.assertEqual(self.client.get("/api/audit").status_code, 401)
