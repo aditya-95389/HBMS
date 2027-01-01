@@ -45,3 +45,8 @@ class Config:
     PORT = int(os.environ.get("HBMS_PORT", "5000"))
     DEBUG = os.environ.get("HBMS_DEBUG", "1").lower() in ("1", "true", "yes")
     TOKEN_MAX_AGE_SECONDS = int(os.environ.get("HBMS_TOKEN_MAX_AGE_HOURS", "8")) * 3600
+
+    RATE_LIMIT_ENABLED = os.environ.get("HBMS_RATE_LIMIT_ENABLED", "1").lower() in ("1", "true", "yes")
+    RATE_LIMIT_WINDOW_SECONDS = int(os.environ.get("HBMS_RATE_LIMIT_WINDOW_SECONDS", "60"))
+    RATE_LIMIT_DEFAULT_MAX = int(os.environ.get("HBMS_RATE_LIMIT_DEFAULT_MAX", "120"))
+    RATE_LIMIT_AUTH_MAX = int(os.environ.get("HBMS_RATE_LIMIT_AUTH_MAX", "10"))

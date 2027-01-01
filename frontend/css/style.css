@@ -88,6 +88,46 @@
   to { opacity: 1; }
 }
 
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Instant First-Paint Boot Loader */
+.boot-loader {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.boot-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 32px 40px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--hairline-light);
+  outline: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.boot-spinner {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(0, 122, 255, 0.16);
+  border-top-color: var(--primary);
+  animation: spin 0.75s linear infinite;
+}
+.boot-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: -0.01em;
+}
+
 *, *::before, *::after {
   box-sizing: border-box;
 }
@@ -217,13 +257,13 @@ code {
   font-size: 13.5px;
   letter-spacing: -0.01em;
   transition: background var(--transition), color var(--transition), transform var(--transition), box-shadow var(--transition);
-  will-change: transform;
 }
 .nav-link:hover {
   background: var(--sidebar-hover);
   color: var(--primary);
   text-decoration: none;
   transform: translateX(2px);
+  will-change: transform;
 }
 .nav-link:focus-visible {
   outline: none;
@@ -392,11 +432,11 @@ code {
   border: 1px solid transparent;
   transition: background var(--transition), border-color var(--transition), transform var(--transition), box-shadow var(--transition), color var(--transition);
   font-family: inherit;
-  will-change: transform;
 }
 .btn:hover {
   text-decoration: none;
   transform: translateY(-1px);
+  will-change: transform;
 }
 .btn:active {
   transform: translateY(0) scale(0.98);
@@ -527,7 +567,6 @@ code {
   padding: 16px 18px;
   box-shadow: var(--shadow);
   transition: transform var(--transition), box-shadow var(--transition), background var(--transition);
-  will-change: transform;
   animation: floatIn 0.42s var(--ease-out) both;
 }
 .kpi-card::before {
@@ -544,6 +583,7 @@ code {
   transform: translateY(-3px);
   box-shadow: var(--shadow-hover);
   background: var(--surface-strong);
+  will-change: transform;
 }
 .kpi-card:focus-visible {
   outline: none;
@@ -620,13 +660,13 @@ code {
   font-family: inherit;
   cursor: pointer;
   transition: background var(--transition), color var(--transition), border-color var(--transition), transform var(--transition), box-shadow var(--transition);
-  will-change: transform;
 }
 .chip:hover {
   background: #ffffff;
   color: var(--text);
   transform: translateY(-1px);
   box-shadow: var(--shadow-sm);
+  will-change: transform;
 }
 .chip:focus-visible {
   outline: none;
@@ -707,6 +747,8 @@ input[list]:hover::-webkit-calendar-picker-indicator {
   margin-bottom: 18px;
   box-shadow: var(--shadow);
   animation: floatIn 0.45s var(--ease-out) both;
+  content-visibility: auto;
+  contain-intrinsic-size: 260px;
 }
 .ward-header {
   display: flex;
@@ -765,7 +807,6 @@ input[list]:hover::-webkit-calendar-picker-indicator {
   -webkit-backdrop-filter: blur(12px);
   box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.8);
   font-family: inherit;
-  will-change: transform;
   animation: floatIn 0.4s var(--ease-out) both;
 }
 .bed-card:nth-child(4n+1) { animation-delay: 0.02s; }
@@ -776,6 +817,7 @@ input[list]:hover::-webkit-calendar-picker-indicator {
 .bed-card:hover {
   transform: translateY(-3px);
   box-shadow: var(--shadow-hover);
+  will-change: transform;
 }
 .bed-card:active {
   transform: translateY(-1px) scale(0.99);
@@ -1277,5 +1319,6 @@ dialog.modal::backdrop {
     border: 1px solid #ccc !important;
     outline: none !important;
     break-inside: avoid;
+    content-visibility: visible !important;
   }
 }

@@ -420,6 +420,66 @@ class HBMSApiTestCase(unittest.TestCase):
         self.assertEqual(reset_res.status_code, 200)
         self.assertEqual(self.client.post("/api/auth/login", json={"username": "nurse", "password": admin_set_pw}).status_code, 200)
 
+    def test_rate_limiting_auth_and_headers(self):
+        fd, path = tempfile.mkstemp(suffix=".db")
+        try:
+            rl_app = create_app({
+                "TESTING": True,
+                "DATABASE_PATH": path,
+                "SECRET_KEY": secrets.token_hex(16),
+                "AUTO_SEED_DEMO": False,
+                "RATE_LIMIT_ENABLED": True,
+                "RATE_LIMIT_WINDOW_SECONDS": 60,
+                "RATE_LIMIT_DEFAULT_MAX": 5,
+                "RATE_LIMIT_AUTH_MAX": 2,
+            })
+            c = rl_app.test_client()
+
+            # Auth endpoint limited to 2 requests
+            r1 = c.post("/api/auth/login", json={"username": "nope", "password": "wrong"})
+            self.assertEqual(r1.status_code, 401)
+            self.assertEqual(r1.headers.get("X-RateLimit-Limit"), "2")
+            self.assertEqual(r1.headers.get("X-RateLimit-Remaining"), "1")
+
+            r2 = c.post("/api/auth/login", json={"username": "nope", "password": "wrong"})
+            self.assertEqual(r2.status_code, 401)
+            self.assertEqual(r2.headers.get("X-RateLimit-Remaining"), "0")
+
+            r3 = c.post("/api/auth/login", json={"username": "nope", "password": "wrong"})
+            self.assertEqual(r3.status_code, 429)
+            self.assertIn("Retry-After", r3.headers)
+            self.assertEqual(r3.headers.get("X-RateLimit-Remaining"), "0")
+
+            # OPTIONS preflight is never rate limited
+            opt = c.options("/api/auth/login", headers={"Origin": "http://127.0.0.1:3000"})
+            self.assertEqual(opt.status_code, 204)
+
+            # Separate global bucket still allows /api/meta
+            meta_r = c.get("/api/meta")
+            self.assertEqual(meta_r.status_code, 200)
+            self.assertEqual(meta_r.headers.get("X-RateLimit-Limit"), "5")
+        finally:
+            os.close(fd)
+            if os.path.exists(path):
+                os.remove(path)
+
+    def test_gzip_compression_and_vary_headers(self):
+        import gzip
+        import json
+
+        admin_hdr = self._auth_headers("admin", self.admin_pw)
+        r = self.client.get(
+            "/api/dashboard",
+            headers={**admin_hdr, "Origin": "http://localhost:3000", "Accept-Encoding": "gzip, deflate"},
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers.get("Content-Encoding"), "gzip")
+        vary = [v.strip().lower() for v in r.headers.get("Vary", "").split(",") if v.strip()]
+        self.assertIn("origin", vary)
+        self.assertIn("accept-encoding", vary)
+        payload = json.loads(gzip.decompress(r.data).decode("utf-8"))
+        self.assertEqual(payload["counts"]["total"], 32)
+
 
 if __name__ == "__main__":
     unittest.main()

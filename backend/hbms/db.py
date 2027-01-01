@@ -1,5 +1,11 @@
+import os
 import sqlite3
+import threading
 from flask import current_app, g
+
+
+_VERIFIED_DB_PATHS = set()
+_VERIFIED_DB_LOCK = threading.Lock()
 
 
 SCHEMA_SQL = """
@@ -105,6 +111,10 @@ CREATE INDEX IF NOT EXISTS idx_admissions_status ON admissions(status);
 CREATE INDEX IF NOT EXISTS idx_admissions_bed ON admissions(bed_id);
 CREATE INDEX IF NOT EXISTS idx_waitlist_status_priority ON waitlist(status, priority);
 CREATE INDEX IF NOT EXISTS idx_audit_created_at ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admissions_patient_status ON admissions(patient_id, status);
+CREATE INDEX IF NOT EXISTS idx_waitlist_patient_status ON waitlist(patient_id, status);
+CREATE INDEX IF NOT EXISTS idx_handover_created_at ON handover_notes(created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_patients_full_name ON patients(full_name);
 """
 
 
@@ -146,20 +156,31 @@ def _migrate_users_table_for_doctor_role(conn):
 
 def get_db():
     if "db" not in g:
-        conn = sqlite3.connect(current_app.config["DATABASE_PATH"])
+        db_path = current_app.config["DATABASE_PATH"]
+        abs_path = os.path.abspath(db_path)
+        existed = os.path.exists(abs_path) and os.path.getsize(abs_path) > 0
+        conn = sqlite3.connect(db_path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA synchronous = NORMAL;")
+        conn.execute("PRAGMA temp_store = MEMORY;")
+        conn.execute("PRAGMA cache_size = -16000;")
         conn.execute("PRAGMA busy_timeout = 5000;")
-        # Self-heal if database file was deleted or replaced while the server is running
-        has_schema = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'"
-        ).fetchone()
-        if not has_schema:
-            conn.executescript(SCHEMA_SQL)
-            conn.commit()
-        else:
-            _migrate_users_table_for_doctor_role(conn)
+        with _VERIFIED_DB_LOCK:
+            already_verified = existed and abs_path in _VERIFIED_DB_PATHS
+        if not already_verified:
+            # Self-heal if database file was deleted, empty, or replaced while the server is running
+            has_schema = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'"
+            ).fetchone()
+            if not has_schema:
+                conn.executescript(SCHEMA_SQL)
+                conn.commit()
+            else:
+                _migrate_users_table_for_doctor_role(conn)
+            with _VERIFIED_DB_LOCK:
+                _VERIFIED_DB_PATHS.add(abs_path)
         g.db = conn
     return g.db
 
@@ -171,10 +192,13 @@ def close_db(e=None):
 
 
 def init_db():
+    db_path = os.path.abspath(current_app.config["DATABASE_PATH"])
     db = get_db()
     db.executescript(SCHEMA_SQL)
     _migrate_users_table_for_doctor_role(db)
     db.commit()
+    with _VERIFIED_DB_LOCK:
+        _VERIFIED_DB_PATHS.add(db_path)
 
 
 def generate_mrn(db):
