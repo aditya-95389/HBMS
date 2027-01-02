@@ -66,6 +66,11 @@ class HBMSApiTestCase(unittest.TestCase):
         self.assertEqual(self.client.get("/api/audit", headers=admin_hdr).status_code, 200)
         self.assertEqual(self.client.get("/api/reports/export/audit.csv", headers=admin_hdr).status_code, 200)
 
+        # Shift handover: admin is read-only (GET 200, POST 403); nurse can post (POST 201)
+        self.assertEqual(self.client.get("/api/handover", headers=admin_hdr).status_code, 200)
+        self.assertEqual(self.client.post("/api/handover", headers=admin_hdr, json={"shift": "morning", "summary": "Admin note"}).status_code, 403)
+        self.assertEqual(self.client.post("/api/handover", headers=nurse_hdr, json={"shift": "morning", "summary": "Nurse handover note"}).status_code, 201)
+
     def test_dashboard_charts_and_reports(self):
         hdr = self._auth_headers("admin", self.admin_pw)
         d = self.client.get("/api/dashboard", headers=hdr)
@@ -149,7 +154,8 @@ class HBMSApiTestCase(unittest.TestCase):
         # Non-existent ward_id on waitlist, handover, and admin bed returns 400/404 instead of 500
         r = self.client.post("/api/waitlist", headers=hdr, json={"new_patient_name": "WL Test", "preferred_ward_id": 99999, "reason": "Triage"})
         self.assertEqual(r.status_code, 400)
-        r = self.client.post("/api/handover", headers=hdr, json={"ward_id": 99999, "shift": "morning", "summary": "Test note"})
+        nurse_hdr = self._auth_headers("nurse", self.nurse_pw)
+        r = self.client.post("/api/handover", headers=nurse_hdr, json={"ward_id": 99999, "shift": "morning", "summary": "Test note"})
         self.assertEqual(r.status_code, 400)
         r = self.client.post("/api/admin/beds", headers=hdr, json={"ward_id": 99999, "bed_code": "BAD-01"})
         self.assertEqual(r.status_code, 404)
@@ -207,7 +213,8 @@ class HBMSApiTestCase(unittest.TestCase):
         hdr = self._auth_headers("admin", self.admin_pw)
         r = self.client.post("/api/waitlist", headers=hdr, json={"new_patient_name": "Bad Ward WL", "preferred_ward_id": "abc", "reason": "Triage"})
         self.assertEqual(r.status_code, 400)
-        r = self.client.post("/api/handover", headers=hdr, json={"ward_id": "abc", "shift": "morning", "summary": "Test"})
+        nurse_hdr = self._auth_headers("nurse", self.nurse_pw)
+        r = self.client.post("/api/handover", headers=nurse_hdr, json={"ward_id": "abc", "shift": "morning", "summary": "Test"})
         self.assertEqual(r.status_code, 400)
 
         # Charts helpers handle None values and days <= 0 cleanly

@@ -82,6 +82,12 @@ def meta():
             "shifts": [{"value": v, "label": l} for v, l in constants.SHIFTS],
             "genders": list(constants.GENDERS),
             "blood_groups": list(constants.BLOOD_GROUPS),
+            "visit_types": [{"value": v, "label": l} for v, l in constants.VISIT_TYPES],
+            "appointment_statuses": [{"value": v, "label": l} for v, l in constants.APPOINTMENT_STATUSES],
+            "prescription_routes": list(constants.PRESCRIPTION_ROUTES),
+            "payment_modes": [{"value": v, "label": l} for v, l in constants.PAYMENT_MODES],
+            "equipment_categories": [{"value": v, "label": l} for v, l in constants.EQUIPMENT_CATEGORIES],
+            "equipment_statuses": [{"value": v, "label": l} for v, l in constants.EQUIPMENT_STATUSES],
         },
     })
 
@@ -818,6 +824,8 @@ def audit_log():
 def handover():
     db = get_db()
     if request.method == "POST":
+        if g.user["role"] == "admin":
+            return jsonify({"error": "Admins have read-only access to shift handover notes."}), 403
         data = _json_body()
         raw_ward_id = data.get("ward_id")
         ward_id = _int_or_none(raw_ward_id)

@@ -76,7 +76,9 @@ def create_app(test_config=None):
         return jsonify({"error": "Internal server error."}), 500
 
     from .routes.api import bp as api_bp
+    from .routes.prd_api import bp as prd_api_bp
     app.register_blueprint(api_bp, url_prefix="/api")
+    app.register_blueprint(prd_api_bp, url_prefix="/api")
 
     @app.route("/")
     def health():

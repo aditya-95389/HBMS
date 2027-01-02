@@ -105,6 +105,114 @@ CREATE TABLE IF NOT EXISTS handover_notes (
     FOREIGN KEY (ward_id) REFERENCES wards(id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS vitals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    patient_id INTEGER NOT NULL,
+    admission_id INTEGER,
+    bp_systolic INTEGER,
+    bp_diastolic INTEGER,
+    heart_rate INTEGER,
+    temperature_c REAL,
+    spo2 INTEGER,
+    respiratory_rate INTEGER,
+    notes TEXT DEFAULT '',
+    recorded_by INTEGER,
+    recorded_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
+    FOREIGN KEY (admission_id) REFERENCES admissions(id) ON DELETE SET NULL,
+    FOREIGN KEY (recorded_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS prescriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    patient_id INTEGER NOT NULL,
+    admission_id INTEGER,
+    medication_name TEXT NOT NULL,
+    dosage TEXT NOT NULL,
+    frequency TEXT NOT NULL,
+    route TEXT NOT NULL DEFAULT 'Oral',
+    duration_days INTEGER NOT NULL DEFAULT 1,
+    instructions TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'completed', 'discontinued')),
+    allergy_alert_triggered INTEGER NOT NULL DEFAULT 0,
+    prescribed_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
+    FOREIGN KEY (admission_id) REFERENCES admissions(id) ON DELETE SET NULL,
+    FOREIGN KEY (prescribed_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS appointments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    patient_id INTEGER NOT NULL,
+    doctor_id INTEGER NOT NULL,
+    appointment_date TEXT NOT NULL,
+    time_slot TEXT NOT NULL,
+    visit_type TEXT NOT NULL DEFAULT 'in_person' CHECK(visit_type IN ('in_person', 'teleconsultation')),
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'scheduled' CHECK(status IN ('scheduled', 'checked_in', 'completed', 'cancelled')),
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
+    FOREIGN KEY (doctor_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_number TEXT UNIQUE NOT NULL,
+    patient_id INTEGER NOT NULL,
+    admission_id INTEGER,
+    bed_days INTEGER NOT NULL DEFAULT 1,
+    daily_rate REAL NOT NULL DEFAULT 0,
+    bed_charges REAL NOT NULL DEFAULT 0,
+    extra_charges REAL NOT NULL DEFAULT 0,
+    discount REAL NOT NULL DEFAULT 0,
+    total_amount REAL NOT NULL DEFAULT 0,
+    paid_amount REAL NOT NULL DEFAULT 0,
+    payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid', 'partial', 'paid')),
+    payment_mode TEXT NOT NULL DEFAULT 'cash' CHECK(payment_mode IN ('cash', 'card', 'upi', 'insurance')),
+    notes TEXT DEFAULT '',
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
+    FOREIGN KEY (admission_id) REFERENCES admissions(id) ON DELETE SET NULL,
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS equipment_assets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_tag TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL CHECK(category IN ('ventilator', 'monitor', 'infusion_pump', 'defibrillator', 'imaging', 'other')),
+    serial_number TEXT DEFAULT '',
+    ward_id INTEGER,
+    bed_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'operational' CHECK(status IN ('operational', 'maintenance_due', 'under_repair', 'decommissioned')),
+    next_pm_date TEXT DEFAULT '',
+    amc_expiry_date TEXT DEFAULT '',
+    vendor_name TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (ward_id) REFERENCES wards(id) ON DELETE SET NULL,
+    FOREIGN KEY (bed_id) REFERENCES beds(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS maintenance_tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_id INTEGER NOT NULL,
+    issue_description TEXT NOT NULL,
+    priority TEXT NOT NULL DEFAULT 'routine' CHECK(priority IN ('routine', 'urgent', 'critical')),
+    assigned_to TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'in_progress', 'resolved')),
+    resolution_notes TEXT DEFAULT '',
+    reported_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    resolved_at TEXT,
+    FOREIGN KEY (asset_id) REFERENCES equipment_assets(id) ON DELETE CASCADE,
+    FOREIGN KEY (reported_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_beds_status ON beds(status);
 CREATE INDEX IF NOT EXISTS idx_beds_ward ON beds(ward_id);
 CREATE INDEX IF NOT EXISTS idx_admissions_status ON admissions(status);
@@ -115,6 +223,12 @@ CREATE INDEX IF NOT EXISTS idx_admissions_patient_status ON admissions(patient_i
 CREATE INDEX IF NOT EXISTS idx_waitlist_patient_status ON waitlist(patient_id, status);
 CREATE INDEX IF NOT EXISTS idx_handover_created_at ON handover_notes(created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_patients_full_name ON patients(full_name);
+CREATE INDEX IF NOT EXISTS idx_vitals_patient ON vitals(patient_id, recorded_at DESC);
+CREATE INDEX IF NOT EXISTS idx_prescriptions_patient ON prescriptions(patient_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_appointments_doctor_date ON appointments(doctor_id, appointment_date);
+CREATE INDEX IF NOT EXISTS idx_invoices_patient ON invoices(patient_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_equipment_ward_status ON equipment_assets(ward_id, status);
+CREATE INDEX IF NOT EXISTS idx_tickets_asset_status ON maintenance_tickets(asset_id, status);
 """
 
 
@@ -172,13 +286,12 @@ def get_db():
         if not already_verified:
             # Self-heal if database file was deleted, empty, or replaced while the server is running
             has_schema = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'"
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='maintenance_tickets'"
             ).fetchone()
             if not has_schema:
                 conn.executescript(SCHEMA_SQL)
                 conn.commit()
-            else:
-                _migrate_users_table_for_doctor_role(conn)
+            _migrate_users_table_for_doctor_role(conn)
             with _VERIFIED_DB_LOCK:
                 _VERIFIED_DB_PATHS.add(abs_path)
         g.db = conn

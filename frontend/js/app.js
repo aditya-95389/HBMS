@@ -101,7 +101,10 @@
     const navItems = [
       ["dashboard", "Bed Grid"],
       ["patients", "Patients"],
+      ["appointments", "Appointments"],
       ["waitlist", "Triage Waitlist"],
+      ["billing", "Billing"],
+      ["equipment", "Equipment"],
       ["reports", "Reports & CSV"],
       ["handover", "Shift Handover"],
     ];
@@ -689,6 +692,10 @@
     });
   }
 
+  function prdCtx() {
+    return { appEl, state, shellHtml, wireShell, openModal, closeModal, optList, flash, showModalError, showFlashError, withButtonLock };
+  }
+
   async function viewPatientDetail(id) {
     const data = await API.get(`/patients/${id}`);
     const p = data.patient;
@@ -701,7 +708,7 @@
         <td><span class="badge badge-${esc(h.status)}">${esc(h.status)}</span></td>
         <td>${esc((h.admitted_at || "").slice(0, 16))}</td>
         <td>${esc((h.discharged_at || "-").slice(0, 16))}</td>
-        <td>${esc(h.discharge_notes || "-")}</td>
+        <td style="white-space:nowrap;"><button type="button" class="btn btn-secondary btn-sm" data-ds-id="${h.id}">Summary</button></td>
       </tr>`
       )
       .join("") || `<tr><td colspan="8" class="empty-state">No admissions recorded yet.</td></tr>`;
@@ -712,10 +719,18 @@
       `<a href="#/patients" class="btn btn-secondary">&larr; Back to Patients</a>`,
       `<div class="card"><h2 class="card-title" style="margin-bottom:12px;">Demographics</h2>
         <dl class="detail-kv"><dt>MRN</dt><dd><code>${esc(p.mrn)}</code></dd><dt>Phone</dt><dd>${esc(p.phone || "-")}</dd><dt>Emergency</dt><dd>${esc(p.emergency_contact || "-")}</dd><dt>Allergies</dt><dd>${esc(p.allergies)}</dd></dl></div>
+      <div id="patient-ehr-panel"></div>
       <div class="card"><h2 class="card-title" style="margin-bottom:12px;">Admission &amp; Transfer History</h2>
-        <div class="table-wrap"><table><thead><tr><th>Bed</th><th>Diagnosis</th><th>Doctor</th><th>Priority</th><th>Status</th><th>Admitted</th><th>Ended</th><th>Notes</th></tr></thead><tbody>${histRows}</tbody></table></div></div>`
+        <div class="table-wrap"><table><thead><tr><th>Bed</th><th>Diagnosis</th><th>Doctor</th><th>Priority</th><th>Status</th><th>Admitted</th><th>Ended</th><th>Discharge</th></tr></thead><tbody>${histRows}</tbody></table></div></div>`
     );
     wireShell();
+    document.querySelectorAll("[data-ds-id]").forEach((btn) =>
+      btn.addEventListener("click", () => window.PRDViews.openDischargeSummary(btn.dataset.dsId, prdCtx()))
+    );
+    const ehrEl = document.getElementById("patient-ehr-panel");
+    if (ehrEl && window.PRDViews) {
+      await window.PRDViews.mountPatientEhr(id, ehrEl, prdCtx());
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -887,12 +902,10 @@
       )
       .join("") || `<div class="empty-state">No handover notes yet.</div>`;
 
-    appEl.innerHTML = shellHtml(
-      "Shift Handover Notes",
-      "Operational continuity across shifts",
-      "",
-      `<div class="split-grid">
-        <div class="card"><h2 class="card-title" style="margin-bottom:12px;">Post Handover Note</h2>
+    const isReadOnly = state.user.role === "admin";
+    const postCard = isReadOnly
+      ? ""
+      : `<div class="card"><h2 class="card-title" style="margin-bottom:12px;">Post Handover Note</h2>
           <form id="ho-form" style="display:flex; flex-direction:column; gap:12px;">
             <div class="form-grid">
               <div class="form-group"><label>Shift</label><select name="shift">${optList(state.meta.constants.shifts)}</select></div>
@@ -900,12 +913,18 @@
             </div>
             <div class="form-group"><label>Summary</label><textarea name="summary" rows="4" required></textarea></div>
             <button type="submit" class="btn btn-primary">Post Note</button>
-          </form></div>
-        <div class="card"><h2 class="card-title" style="margin-bottom:12px;">Latest Handovers (${data.notes.length})</h2>${cards}</div>
-      </div>`
+          </form></div>`;
+    const listCard = `<div class="card"><div class="card-header"><h2 class="card-title">Latest Handovers (${data.notes.length})</h2>${isReadOnly ? `<span class="badge badge-maintenance">Read-Only</span>` : ""}</div>${cards}</div>`;
+
+    appEl.innerHTML = shellHtml(
+      "Shift Handover Notes",
+      isReadOnly ? "Read-only oversight of shift transitions (clinical & front-desk staff post notes)" : "Operational continuity across shifts",
+      "",
+      isReadOnly ? listCard : `<div class="split-grid">${postCard}${listCard}</div>`
     );
     wireShell();
-    document.getElementById("ho-form").addEventListener("submit", async (e) => {
+    const hoForm = document.getElementById("ho-form");
+    if (hoForm) hoForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const submitBtn = e.target.querySelector('button[type="submit"]');
       const fd = new FormData(e.target);
@@ -1103,6 +1122,12 @@
         await viewPatientDetail(state.routeParam);
       } else if (state.route === "patients") {
         await viewPatients();
+      } else if (state.route === "appointments") {
+        await window.PRDViews.viewAppointments(prdCtx());
+      } else if (state.route === "billing") {
+        await window.PRDViews.viewBilling(prdCtx());
+      } else if (state.route === "equipment") {
+        await window.PRDViews.viewEquipment(prdCtx());
       } else if (state.route === "waitlist") {
         await viewWaitlist();
       } else if (state.route === "reports") {
